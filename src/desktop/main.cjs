@@ -21,6 +21,8 @@ const assetRoots = new Map([
 
 let launcher;
 let panel;
+let panelMode = 'panel';
+let adjustingPanel = false;
 let panelLoaded = false;
 let panelRequested = false;
 let tray;
@@ -141,28 +143,53 @@ function createWindow(kind) {
 // a monitor is unplugged or its work area changes.
 function layoutWindows() {
   if (quitting) return;
-  for (const [kind, win] of [['launcher', launcher], ['panel', panel]]) {
-    if (!win) continue;
-    const { bounds, minimum } = restoreWindow(screen, kind, preferences[kind]);
-    win.setMinimumSize(minimum.width, minimum.height);
-    win.setBounds(bounds);
+  if (launcher) {
+    const { bounds, minimum } = restoreWindow(screen, 'launcher', preferences.launcher);
+    launcher.setMinimumSize(minimum.width, minimum.height);
+    launcher.setBounds(bounds);
+  }
+  if (panel) layoutPanel();
+}
+
+function layoutPanel(anchor) {
+  const { bounds, minimum } = restoreWindow(screen, panelMode, preferences[panelMode], anchor);
+  // The OS may emit resize synchronously when the minimum increases.
+  adjustingPanel = true;
+  try {
+    panel.setMinimumSize(minimum.width, minimum.height);
+    panel.setBounds(bounds);
+  } finally {
+    adjustingPanel = false;
   }
 }
 
 function rememberPanel() {
-  if (!panel || quitting) return;
+  if (!panel || quitting || adjustingPanel) return;
   const current = panel.getBounds();
-  const { bounds } = restoreWindow(screen, 'panel', preferences.panel);
+  const { bounds } = restoreWindow(screen, panelMode, preferences[panelMode]);
   if (Object.keys(bounds).every(key => bounds[key] === current[key])) return;
-  preferences.panel = current;
+  preferences[panelMode] = current;
   saveSoon();
+}
+
+function setMonthMode(enabled) {
+  if (typeof enabled !== 'boolean') throw new Error('无效的月历模式。');
+  const next = enabled ? 'month' : 'panel';
+  if (next !== panelMode) {
+    rememberPanel();
+    panelMode = next;
+    layoutPanel(enabled ? panel.getBounds() : null);
+    rememberPanel();
+  }
+  return enabled;
 }
 
 function resizePanel({ width, height }) {
   if (!Number.isFinite(width) || !Number.isFinite(height)) return;
   const bounds = panel.getBounds();
   const area = screen.getDisplayMatching(bounds).workArea;
-  const { minimum } = getWindowBounds(area);
+  const defaults = getWindowBounds(area);
+  const minimum = panelMode === 'month' ? defaults.monthMinimum : defaults.minimum;
   const next = fitBounds(area, {
     ...bounds,
     width: Math.min(Math.round(width), area.x + area.width - bounds.x),
@@ -286,6 +313,7 @@ function loadLauncher() {
 }
 
 function loadPanel() {
+  panelMode = 'panel';
   const win = createWindow('panel');
   panel = win;
   panelLoaded = false;
@@ -354,6 +382,7 @@ function registerHandlers() {
   panelHandler('hide-panel', hidePanel);
   panelHandler('hide-launcher', hideLauncher);
   panelHandler('resize-panel', resizePanel);
+  panelHandler('set-month-mode', setMonthMode);
   panelHandler('get-pinned', () => preferences.pinned);
   panelHandler('set-pinned', (pinned) => {
     if (typeof pinned !== 'boolean') throw new Error('无效的置顶设置。');

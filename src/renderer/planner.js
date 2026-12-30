@@ -8,6 +8,10 @@ const THEME_OPTIONS = [
   ["mint", "薄荷清玻"],
   ["warm", "暖纸晨光"],
   ["forest", "深林夜色"],
+  ["ocean", "深海蓝"],
+  ["lilac", "雾紫"],
+  ["sakura", "樱花粉"],
+  ["graphite", "石墨灰"],
 ];
 
 const byId = (id) => document.getElementById(id);
@@ -62,6 +66,8 @@ const state = {
   hideDone: localStorage.getItem("hide-completed") === "true",
   deletingId: null,
   calendarDay: initialDay,
+  monthMode: false,
+  showWeek: localStorage.getItem("show-week") !== "false",
 };
 
 function loadSavedTheme() {
@@ -105,6 +111,8 @@ function svgIcon(name, className = "svg-icon") {
   const stroke = { stroke: "currentColor", "stroke-width": "1.7", "stroke-linecap": "round", "stroke-linejoin": "round" };
 
   const shapes = {
+    filters: "M3 7h4m4 0h10M3 17h10m4 0h4M11 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M17 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
+    sidebar: "M6 4h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3M14 4v16",
     trash: "M3 6h18M9 6V3h6v3M5 6l1 14a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1l1-14M10 10v7m4-7v7",
     pin: "M15 3l6 6-3 1-5 5-.7 4.2L5 12l4-.7 5-5L15 3zM9 16l-6 6",
     shrink: "M20 4l-6 6m0-5v5h5M4 20l6-6m0 5v-5H5",
@@ -190,11 +198,18 @@ function renderDate() {
   controls.weekday.textContent = weekday(day);
   controls.dateHeading.setAttribute("aria-label", `${shortDay(day, "")} ${weekday(day)}`);
   controls.today.hidden = day === today;
-  controls.previousDay.disabled = day === minDay;
-  controls.nextDay.disabled = day === maxDay;
+  const step = state.showWeek ? 7 : 1;
+  controls.previousDay.disabled = !dayOffset(day, -step);
+  controls.nextDay.disabled = !dayOffset(day, step);
+  for (const [button, label] of [[controls.previousDay, state.showWeek ? "上一周" : "前一天"],
+    [controls.nextDay, state.showWeek ? "下一周" : "后一天"]]) {
+    button.title = label;
+    button.setAttribute("aria-label", label);
+  }
 }
 
 function displayError(message, retry = false) {
+  if (message && state.monthMode) setSidebar(true);
   controls.feedback.hidden = !message;
   controls.feedbackText.textContent = message || "";
   controls.retry.hidden = !retry;
@@ -233,6 +248,7 @@ async function loadDay(day = state.day, { announce = false, clearFeedback = true
     state.loading = false;
     renderDate();
     state.progress = computeProgressMap(data);
+    renderPlanning();
     if (draft) updateDraft();
     renderList();
     if (announce) controls.announcement.textContent = controls.dateHeading.getAttribute("aria-label");
@@ -259,7 +275,7 @@ function rowBelongsToTab(item) {
 function renderTabs() {
   const counts = { pending: 0, completed: 0, paused: 0 };
   for (const item of state.data?.items ?? []) {
-    if (state.progress.has(item.id)) continue;
+    if (state.progress.has(item.id) || (item.status === "pending" && !item.actionable)) continue;
     if (item.status in counts) counts[item.status] += 1;
   }
   for (const tab of tabs) {
@@ -425,6 +441,7 @@ function renderNode({ description, item, children }, depth, progressMap) {
   label.dataset.focusKey = `title-${id}`;
   const ink = make("span", "ink", title);
   label.append(ink);
+  if (state.monthMode && item?.canMove) attachDrag(label, id, state.day);
   if (row.classList.contains("fresh")) {
     const pen = make("span", "pencil");
     pen.setAttribute("aria-hidden", "true");
@@ -527,13 +544,14 @@ function renderDetail(item) {
 }
 
 function paintDeadline(el, item) {
-  const label = timeLabel(item);
+  const now = new Date();
+  const label = timeLabel(item, now);
   el.hidden = !label;
   if (!label) return;
   const end = dayOffset(item.dayFrom, item.duration - 1);
   el.title = item.dueAt ? `截止 ${item.dueAt.replace("T", " ")}` : `共 ${item.duration} 天，至 ${end}`;
   if (item.remindBefore != null) el.title += item.remindBefore ? `，提前 ${item.remindBefore} 分钟提醒` : "，准时提醒";
-  el.dataset.level = label.level || "";
+  el.dataset.level = deadlineTone(item, now);
   el.replaceChildren(make("span", "", label.text));
   if (label.remaining) el.append(make("span", "remaining", label.remaining));
 }
@@ -544,7 +562,14 @@ function rowActions(description, item, depth) {
   const focusKey = `options-${id}`;
   const actions = [];
   if (item?.status === "pending" && item.actionable) {
-    if (item.canMove) actions.push({ label: "移至今天", handler: () => mutateTask({ type: "moveToToday", id, day }, "移至今天", focusKey) });
+    if (item.canMove) {
+      for (const [label, target] of [["移至今天", state.today], ["移至明天", dayOffset(state.today, 1)]]) {
+        if (target && target !== item.dayFrom && target !== day) {
+          actions.push({ label, handler: () => startMove(id, day, target) });
+        }
+      }
+      actions.push({ label: "移至指定日期…", handler: () => startMove(id, day) });
+    }
     if (item.dueAt || item.duration > 1) {
       const showRemaining = item.showRemaining === false;
       actions.push({ label: showRemaining ? "显示剩余时间" : "隐藏剩余时间",
@@ -597,7 +622,7 @@ async function mutateTask(action, label, focusKey, rect) {
   displayError("");
   const day = state.day;
   try {
-    await plannerApi.mutate(action);
+    await writeAction(action);
     const complete = action.type === "complete" && state.day === day;
     if (complete && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
       state.freshId = action.id;
@@ -731,7 +756,7 @@ async function confirmDelete() {
   displayError("");
   try {
     if (!plannerApi) throw new Error("无法连接日栖桌面服务。");
-    await plannerApi.mutate({ type: keepContents ? "ungroup" : "delete", id });
+    await writeAction({ type: keepContents ? "ungroup" : "delete", id });
   } catch (error) {
     const issue = byId("delete-error");
     issue.textContent = `删除失败。${cleanError(error, "请重试。")}`;
@@ -793,8 +818,8 @@ controls.today.addEventListener("click", () => {
   chooseDay(state.today);
   controls.calendarButton.focus();
 });
-controls.previousDay.addEventListener("click", () => chooseDay(dayOffset(state.day, -1)));
-controls.nextDay.addEventListener("click", () => chooseDay(dayOffset(state.day, 1)));
+controls.previousDay.addEventListener("click", () => chooseDay(dayOffset(state.day, state.showWeek ? -7 : -1)));
+controls.nextDay.addEventListener("click", () => chooseDay(dayOffset(state.day, state.showWeek ? 7 : 1)));
 byId("confirm-close").addEventListener("click", closeDeleteConfirm);
 byId("confirm-cancel").addEventListener("click", closeDeleteConfirm);
 controls.confirmSubmit.addEventListener("click", confirmDelete);
@@ -857,6 +882,7 @@ function hideDone(value) {
   state.hideDone = value;
   byId("hide-done").checked = value;
   localStorage.setItem("hide-completed", String(value));
+  renderPlanning();
   renderList();
 }
 
@@ -932,6 +958,7 @@ function refreshForLocalDay() {
     const day = state.day === state.today ? today : state.day;
     loadDay(day, { clearFeedback: false });
   } else if (state.data) {
+    renderPlanning();
     const tasks = new Map(state.data.tasks.map(task => [task.id, task]));
     for (const el of controls.taskView.querySelectorAll(".deadline")) {
       const task = tasks.get(el.dataset.taskId);

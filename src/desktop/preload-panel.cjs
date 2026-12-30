@@ -5,6 +5,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('planner', {
   getDay: (day) => ipcRenderer.invoke('dayperch:get-day', day),
   mutate: (action) => ipcRenderer.invoke('dayperch:mutate', action),
+  setMonthMode: (enabled) => ipcRenderer.invoke('dayperch:set-month-mode', enabled),
   hidePanel: () => ipcRenderer.invoke('dayperch:hide-panel'),
   hideLauncher: () => ipcRenderer.invoke('dayperch:hide-launcher'),
   getPinned: () => ipcRenderer.invoke('dayperch:get-pinned'),
@@ -15,6 +16,8 @@ contextBridge.exposeInMainWorld('planner', {
 
 // A transparent frameless window does not always expose native resize edges.
 window.addEventListener('DOMContentLoaded', () => {
+  // Let the native vibrancy view and the web content share one outer mask.
+  if (process.platform === 'darwin') document.documentElement.setAttribute('data-native-corners', '');
   const grip = document.createElement('div');
   grip.title = '拖动调整窗口大小';
   Object.assign(grip.style, {

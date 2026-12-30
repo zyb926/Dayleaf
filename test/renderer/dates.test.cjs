@@ -37,3 +37,18 @@ test("untimed multi-day schedules highlight the whole last day and respect the p
   assert.equal(label("2026-12-14T09:00", { ...task, showRemaining: false }), null);
   assert.equal(label("2026-12-13T16:00", { ...task, duration: 1 }), null);
 });
+
+test("calendar and list tones share exact 24 and 72 hour boundaries", () => {
+  const { deadlineTone } = require("../../src/renderer/dates.js");
+  const tone = (now, task = notice) => deadlineTone(task, new Date(now));
+  assert.equal(tone("2026-12-13T14:59:59"), "");
+  assert.equal(tone("2026-12-13T15:00"), "near");
+  assert.equal(tone("2026-12-15T14:59:59"), "near");
+  assert.equal(tone("2026-12-15T15:00"), "urgent");
+  assert.equal(tone("2026-12-17T03:00", { ...notice, showRemaining: false }), "urgent");
+  const untimed = { dayFrom: "2026-12-13", duration: 4 };
+  assert.equal(tone("2026-12-13T19:00", untimed), "");
+  assert.equal(tone("2026-12-14T00:00", untimed), "near");
+  assert.equal(tone("2026-12-16T00:00", untimed), "urgent");
+  assert.equal(tone("2026-12-13T10:00", { ...untimed, duration: 1 }), "");
+});

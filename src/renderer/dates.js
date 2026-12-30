@@ -57,6 +57,14 @@ function weekday(day) {
   return weekdayNames[utcDate(day).getUTCDay()].replace("星期", "周");
 }
 
+// Calendar and list colors use the same clock even when a countdown is hidden.
+function deadlineTone(item, now = new Date()) {
+  if (!item.dueAt && item.duration < 2) return "";
+  const end = item.dueAt || dayOffset(item.dayFrom, item.duration - 1) + "T23:59:59.999";
+  const hours = (new Date(end) - now) / 3600000;
+  return hours <= 24 ? "urgent" : hours <= 72 ? "near" : "";
+}
+
 // A date-only schedule includes the entire last civil day. Explicit deadlines
 // use elapsed local time, including across a daylight-saving transition.
 function timeLabel(item, now = new Date()) {
@@ -95,4 +103,4 @@ function timeLabel(item, now = new Date()) {
   return { text, remaining, level };
 }
 
-if (typeof module !== "undefined") module.exports = { timeLabel, dayOffset, monthOffset, inclusiveDays, validDay };
+if (typeof module !== "undefined") module.exports = { deadlineTone, timeLabel, dayOffset, monthOffset, inclusiveDays, validDay };

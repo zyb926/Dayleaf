@@ -183,7 +183,7 @@ byId("group-form").onsubmit = async e => {
     const duplicate = state.data.parents.some(p => p.id !== id && p.kind === "group" &&
       p.parentId === parentId && p.title === title);
     if (duplicate) throw new Error("同一层级已有这个分组。");
-    const result = await plannerApi.mutate({ type: id ? "update" : "create", id, title, kind: "group", parentId });
+    const result = await writeAction({ type: id ? "update" : "create", id, title, kind: "group", parentId });
     if (parentId) expandAncestors(parentId);
     byId("group-dialog").close();
     await loadDay();
@@ -285,7 +285,7 @@ controls.quickForm.onsubmit = async e => {
   state.saving = true;
   controls.quickSubmit.disabled = true;
   try {
-    const result = await plannerApi.mutate(action);
+    const result = await writeAction(action);
     const previous = state.data.tasks.find(t => t.id === id);
     closeTask();
     if (parentId) expandAncestors(parentId);
@@ -346,5 +346,5 @@ controls.quickTitle.onfocus = () => { if (!draft) beginTask(); };
 controls.addTask.onclick = () => beginTask();
 controls.addGroup.onclick = () => openGroup();
 document.addEventListener("keydown", e => {
-  if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector("dialog[open]") && draft && !state.saving) closeTask();
+  if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector("dialog[open], :popover-open") && !byId("day-panel").hidden && draft && !state.saving) closeTask();
 });

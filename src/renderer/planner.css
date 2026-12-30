@@ -14,6 +14,10 @@
   --on-accent: white;
   --warm: #99491a;
   --danger: #af3936;
+  --urgent: light-dark(#bf2454, #ff91ad);
+  --near: light-dark(#285bbe, #9dc4ff);
+  --ordinary: light-dark(#246d5e, #91d9c5);
+  --glass: 61%;
   --stroke: #ffffffb8;
   --wash: color-mix(in srgb, var(--accent) 9%, transparent);
   --line: color-mix(in srgb, var(--ink) 11%, transparent);
@@ -30,7 +34,7 @@
   --surface: #f8fefa;
   --ink: #19372e;
   --soft: #47685d;
-  --accent: #207459;
+  --accent: #1b705e;
 }
 
 [data-theme="warm"] {
@@ -41,8 +45,50 @@
   --accent: #925732;
 }
 
+[data-theme="lilac"] {
+  --paper: #e5dffa;
+  --surface: #fbfaff;
+  --ink: #342e49;
+  --soft: #584e75;
+  --accent: #655199;
+}
+
+[data-theme="sakura"] {
+  --paper: #fbe0e6;
+  --surface: #fffafa;
+  --ink: #4f2938;
+  --soft: #714c5c;
+  --accent: #974866;
+}
+
+[data-theme="ocean"], [data-theme="graphite"] {
+  color-scheme: dark;
+  --glass: 86%;
+  --stroke: #ffffff30;
+  --warm: #ffca90;
+  --danger: #ffa4a3;
+  --on-accent: var(--paper);
+}
+
+[data-theme="ocean"] {
+  --paper: #102542;
+  --surface: #203e60;
+  --ink: #eaf5ff;
+  --soft: #b8d3ec;
+  --accent: #91ccff;
+}
+
+[data-theme="graphite"] {
+  --paper: #202127;
+  --surface: #34363e;
+  --ink: #f3f3f7;
+  --soft: #c0c3cd;
+  --accent: #d1d6e4;
+}
+
 [data-theme="forest"] {
   color-scheme: dark;
+  --glass: 76%;
   --paper: #102820;
   --surface: #223e36;
   --ink: #e4f4ec;
@@ -57,6 +103,7 @@
 @media (prefers-color-scheme: dark) {
   [data-theme="auto"] {
     color-scheme: dark;
+    --glass: 76%;
     --paper: #182737;
     --surface: #293a4d;
     --ink: #f3f6ff;
@@ -109,14 +156,26 @@ ul { list-style: none; }
   height: 100vh;
   padding: 9px 17px 16px;
   overflow: hidden;
-  border-radius: 26px;
+  border-radius: 22px;
   border: 1px solid var(--stroke);
+  background:
+    linear-gradient(128deg, color-mix(in srgb,var(--surface) 36%,transparent),transparent 43%),
+    linear-gradient(160deg, color-mix(in srgb,var(--surface) var(--glass),transparent),
+      color-mix(in srgb,var(--paper) calc(var(--glass) + 9%),transparent));
+  backdrop-filter: blur(36px) saturate(128%);
+}
+/* Keep pastel glass luminous over dark desktops. */
+:where([data-theme="mint"], [data-theme="lilac"], [data-theme="sakura"]) .panel {
   background: linear-gradient(145deg,
-    color-mix(in srgb, var(--surface) 93%, transparent),
-    color-mix(in srgb, var(--surface) 81%, transparent) 39%,
-    color-mix(in srgb, var(--paper) 82%, transparent));
-  box-shadow: inset 0 1px 1px var(--stroke), inset 0 0 0 1px var(--line);
-  backdrop-filter: blur(30px) saturate(120%);
+    color-mix(in srgb, var(--surface) 94%, transparent),
+    color-mix(in srgb, var(--surface) 82%, transparent) 39%,
+    color-mix(in srgb, var(--paper) 83%, transparent));
+  box-shadow: inset 0 1px 0 var(--stroke);
+}
+/* macOS already clips and highlights the vibrancy layer. Fill it to its edge. */
+[data-native-corners] .panel { border: 0; border-radius: 0; }
+@media (prefers-reduced-transparency: reduce) {
+  .panel { background: var(--surface); backdrop-filter: none; }
 }
 .panel::after {
   content: "";
@@ -229,9 +288,10 @@ li:not(:first-child) > [data-kind=group] { margin-top: 12px; }
 .panel.crowded .deadline { backdrop-filter: blur(6px); }
 .deadline span { display: block; }
 .deadline .remaining { font-size: 11px; }
-.deadline[data-level=soon] { color: var(--warm); }
-.deadline[data-level=late] { color: var(--danger); }
-.deadline:is([data-level=soon],[data-level=late]) {
+.deadline[data-level] { color: var(--ordinary); }
+.deadline[data-level=urgent] { color: var(--urgent); }
+.deadline[data-level=near] { color: var(--near); }
+.deadline:is([data-level=urgent],[data-level=near]) {
   background: color-mix(in srgb, currentColor 9%, transparent);
   font-weight: 550;
 }
@@ -405,6 +465,9 @@ button.field-row span::after { content: " ›"; }
 .switch:checked::before { transform: translateX(14px); }
 .switch:focus-visible { outline-offset: 2px; }
 .swatches { display: grid; grid-template-columns: repeat(5,1fr); gap: 5px; margin-bottom: 5px; }
+#themes { grid-template-columns: repeat(3, minmax(0,1fr)); }
+#themes .swatch { display: flex; justify-content: center; gap: 5px; padding: 6px 0; }
+#themes .sample { width: 21px; height: 21px; }
 .swatch { display: grid; justify-items: center; gap: 7px; font-size: 12px; padding: 7px 0; border-radius: 10px; border: 1px solid transparent; }
 .swatch:hover { background: var(--wash); }
 .swatch[aria-pressed=true] { border-color: var(--accent); background: var(--wash); }
@@ -415,6 +478,11 @@ button.field-row span::after { content: " ›"; }
 [data-key=mint] .sample { background: linear-gradient(155deg,#eefaf0,#98c3ad); }
 [data-key=warm] .sample { background: linear-gradient(155deg,#fff5df,#edc8b3); }
 [data-key=forest] .sample { background: linear-gradient(155deg,#48675b,#172c25); }
+
+[data-key=ocean] .sample { background: linear-gradient(155deg,#548dc2,#102542); }
+[data-key=lilac] .sample { background: linear-gradient(155deg,#f6f2ff,#b6a4e5); }
+[data-key=sakura] .sample { background: linear-gradient(155deg,#fff5f7,#e8a8b9); }
+[data-key=graphite] .sample { background: linear-gradient(155deg,#727685,#202127); }
 
 /* Calendar for navigation, start dates and deadlines. */
 .calendar-dialog .dialog-content { gap: 7px; }

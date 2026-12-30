@@ -19,12 +19,16 @@ test('preferences default to unpinned snow, persist independently and ignore mal
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dayleaf-test-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'desktop.json');
-  const defaults = { pinned: false, theme: 'snow', panel: null, launcher: null, sent: {} };
+  const defaults = { pinned: false, theme: 'snow', panel: null, month: null, launcher: null, sent: {} };
   assert.deepEqual(loadPreferences(file), defaults);
+  const previous = { panel: { x: 12, y: 21, width: 414, height: 600 } };
+  savePreferences(file, previous);
+  assert.deepEqual(loadPreferences(file), { ...defaults, ...previous });
   for (const theme of themes) {
     const settings = {
       pinned: true, theme,
       panel: { x: 13, y: 30, width: 397, height: 630 },
+      month: { x: -1250, y: 23, width: 1100, height: 740 },
       launcher: { x: -410, y: 41, width: 64, height: 64 },
       sent: { receipt: 1718200000000 },
     };
@@ -33,8 +37,13 @@ test('preferences default to unpinned snow, persist independently and ignore mal
   }
   savePreferences(file, {
     pinned: 'yes', theme: 'unexpected', launcher: { x: 'a', y: 10, width: 64, height: 64 },
+    month: { x: 100, y: 44, width: 980 },
     panel: { x: 100, y: 70, width: -1, height: 10 }, sent: [],
   });
   assert.deepEqual(loadPreferences(file), defaults);
   assert.deepEqual(fs.readdirSync(dir), ['desktop.json']);
+});
+
+test('standalone color themes are accepted by the desktop theme handler', () => {
+  for (const theme of ['ocean', 'lilac', 'sakura', 'graphite']) assert.ok(themes.includes(theme));
 });

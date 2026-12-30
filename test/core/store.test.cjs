@@ -424,3 +424,179 @@ test('launcher counts only open pending leaves, including moved tasks on the tar
   store.mutate({ type: 'update', id: leaf, dayFrom: day });
   assert.equal(countPending(store.getDay(day)), 1);
 });
+
+test('whole-range rescheduling supports overlaps, repeated moves, moving back and one-step undo', (t) => {
+  const { store, file } = fixture(t);
+  const id = task(store, '跨周排期', '2026-12-10', 3);
+  const move = { type: 'reschedule', id, day: '2026-12-11', target: '2026-12-12' };
+  assert.equal(store.getDay('2026-12-11').items[0].canMove, true);
+  assert.equal(store.getDay('2026-12-12').items[0].canMove, true);
+  assert.equal(store.mutate(move), id);
+  const afterFirst = fs.readFileSync(file, 'utf8');
+  for (const date of ['2026-12-10', '2026-12-11']) {
+    const item = store.getDay(date).items[0];
+    assert.equal(item.status, 'moved');
+    assert.equal(item.movedTo, move.target);
+    assert.equal(item.canMove, false);
+  }
+  for (const date of ['2026-12-12', '2026-12-13', '2026-12-14']) {
+    assert.deepEqual(rows(store, date), [[id, 'pending']]);
+  }
+  assert.deepEqual(rows(store, '2026-12-15'), []);
+  assert.throws(() => store.mutate(move), /没有可操作/);
+  store.mutate({ ...move, day: '2026-12-13', target: '2026-12-10' });
+  const restarted = createStore(file);
+  assert.deepEqual(rows(restarted, '2026-12-10'), [[id, 'pending']]);
+  assert.deepEqual(rows(restarted, '2026-12-12'), [[id, 'pending']]);
+  assert.equal(restarted.getDay('2026-12-14').items[0].movedTo, '2026-12-10');
+  assert.equal(store.mutate({ type: 'undoReschedule', id }), id);
+  assert.equal(fs.readFileSync(file, 'utf8'), afterFirst);
+  assert.throws(() => store.mutate({ type: 'undoReschedule', id }), /无法撤销/);
+});
+
+test('legacy moves and pauses keep their history without leaving extra pending dates', (t) => {
+  const { store, file } = fixture(t);
+  const id = task(store, '旧版计划', '2026-12-09');
+  store.mutate({ type: 'moveToToday', id, day: '2026-12-09' });
+  store.mutate({ type: 'pause', id, day: '2026-12-11' });
+  t.mock.timers.setTime(Date.parse('2026-12-13T12:00:00-05:00'));
+  store.mutate({ type: 'resume', id });
+  const before = fs.readFileSync(file, 'utf8');
+  const move = { type: 'reschedule', id, day: '2026-12-13', target: '2027-01-01' };
+  store.mutate(move);
+  assert.equal(store.getDay('2026-12-09').items[0].movedTo, '2026-12-11');
+  assert.deepEqual(rows(store, '2026-12-11'), []);
+  assert.equal(store.getDay('2026-12-13').items[0].movedTo, '2027-01-01');
+  assert.deepEqual(rows(store, '2027-01-01'), [[id, 'pending']]);
+  store.mutate({ type: 'undoReschedule', id });
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
+  store.mutate({ ...move, target: '2026-12-09' });
+  assert.deepEqual(rows(store, '2026-12-09'), [[id, 'pending']]);
+  assert.deepEqual(rows(store, '2026-12-13'), [[id, 'moved']]);
+  store.mutate({ ...move, day: '2026-12-09', target: '2026-12-12' });
+  assert.deepEqual(rows(store, '2026-12-12'), [[id, 'pending']]);
+  store.mutate({ type: 'complete', id, day: '2026-12-12' });
+  assert.deepEqual(rows(store, '2026-12-12'), [[id, 'completed']]);
+});
+
+test('fixed deadlines adjust duration, shifted deadlines preserve wall time and reminders', (t) => {
+  const { store, file } = fixture(t);
+  const id = store.mutate({
+    type: 'create', kind: 'task', title: '体检', dayFrom: '2026-12-29', duration: 3,
+    dueAt: '2026-12-31T15:30', remindBefore: 30, showRemaining: false,
+  });
+  const move = { type: 'reschedule', id, day: '2026-12-30', target: '2027-01-01' };
+  const before = fs.readFileSync(file, 'utf8');
+  assert.throws(() => store.mutate(move), /晚于截止/);
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
+  store.mutate({ ...move, target: '2026-12-30' });
+  const fixed = store.getDay('2026-12-31').items[0];
+  assert.equal(fixed.duration, 2);
+  assert.equal(fixed.dueAt, '2026-12-31T15:30');
+  store.mutate({ ...move, shiftDeadline: true });
+  const shifted = store.getDay('2027-01-02').items[0];
+  assert.equal(shifted.duration, 2);
+  assert.equal(shifted.dueAt, '2027-01-02T15:30');
+  assert.equal(shifted.remindBefore, 30);
+  assert.equal(shifted.showRemaining, false);
+  store.mutate({ ...move, day: '2027-01-02', target: '2026-12-30' });
+  assert.equal(store.getDay('2027-01-02').items[0].duration, 4);
+});
+
+test('rescheduling descendants is optional, atomic and skips paused and completed branches', (t) => {
+  const { store, file } = fixture(t);
+  const id = task(store, '项目', '2026-12-10', 2);
+  const child = task(store, '准备', '2026-12-11', 2, id);
+  const due = store.mutate({
+    type: 'create', kind: 'task', parentId: child, title: '交付', dayFrom: '2026-12-12',
+    duration: 1, dueAt: '2026-12-12T16:00',
+  });
+  const paused = task(store, '暂缓', '2026-12-11', 1, id);
+  const done = task(store, '自动完成', '2026-12-11', 1, id);
+  const leaf = task(store, '已完成', '2026-12-11', 1, done);
+  store.mutate({ type: 'pause', id: paused, day: '2026-12-11' });
+  store.mutate({ type: 'complete', id: leaf, day: '2026-12-11' });
+  const move = { type: 'reschedule', id, day: '2026-12-11', target: '2026-12-31', includeChildren: true };
+  const before = fs.readFileSync(file, 'utf8');
+  assert.throws(() => store.mutate(move), /晚于截止/);
+  assert.throws(() => store.mutate({ ...move, id: paused }), /没有可操作/);
+  assert.throws(() => store.mutate({ ...move, id: leaf }), /没有可操作/);
+  assert.throws(() => store.mutate({ ...move, id: done }), /自动完成/);
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
+  store.mutate({ ...move, shiftDeadline: true });
+  const entries = new Map(store.getDay(move.target).tasks.map(task => [task.id, task]));
+  assert.equal(entries.get(id).dayFrom, '2026-12-31');
+  assert.equal(entries.get(child).dayFrom, '2027-01-01');
+  assert.equal(entries.get(due).dueAt, '2027-01-02T16:00');
+  for (const untouched of [paused, done, leaf]) {
+    assert.equal(entries.get(untouched).dayFrom, '2026-12-11');
+  }
+  store.mutate({ type: 'undoReschedule', id });
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
+  store.mutate({ ...move, includeChildren: false });
+  assert.equal(store.getDay('2026-12-11').tasks.find(task => task.id === child).dayFrom, '2026-12-11');
+});
+
+test('rescheduling guards civil day boundaries, local DST gaps and invalid options', (t) => {
+  const { store, file } = fixture(t);
+  const id = store.mutate({
+    type: 'create', kind: 'task', title: '跨时区会议', dayFrom: '2026-03-06',
+    duration: 2, dueAt: '2026-03-07T02:30',
+  });
+  task(store, '准备', '2026-03-05', 1, id);
+  const move = { type: 'reschedule', id, day: '2026-03-06', target: '2026-03-07', shiftDeadline: true };
+  const before = fs.readFileSync(file, 'utf8');
+  assert.throws(() => store.mutate(move), /时区不存在/);
+  assert.throws(() => store.mutate({ ...move, target: '2026-02-29' }), /有效的日期/);
+  assert.throws(() => store.mutate({ ...move, target: '9999-12-31' }), /超出支持范围/);
+  assert.throws(() => store.mutate({ ...move, target: '0001-01-01', includeChildren: true }), /超出支持范围/);
+  assert.throws(() => store.mutate({ ...move, shiftDeadline: 'true' }), /改期选项/);
+  assert.throws(() => store.mutate({ ...move, includeChildren: 1 }), /改期选项/);
+  assert.throws(() => store.mutate({ ...move, target: move.day }), /其他开始日期/);
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
+  store.mutate({ ...move, target: '2026-03-08', includeChildren: true });
+  assert.equal(store.getDay('2026-03-09').items[0].dueAt, '2026-03-09T02:30');
+});
+
+test('undo cannot overwrite an intervening local or external change', (t) => {
+  const { store, file } = fixture(t);
+  const id = task(store, '阅读', '2026-12-10');
+  const move = { type: 'reschedule', id, day: '2026-12-10', target: '2026-12-11' };
+  const undo = { type: 'undoReschedule', id };
+  store.mutate(move);
+  assert.throws(() => store.mutate({ ...undo, id: 'different' }), /无法撤销/);
+  store.mutate({ type: 'update', id, title: '已编辑' });
+  assert.throws(() => store.mutate(undo), /无法撤销/);
+  store.mutate({ ...move, day: '2026-12-11', target: '2026-12-12' });
+  createStore(file).mutate({ type: 'update', id, title: '外部编辑' });
+  assert.throws(() => store.mutate(undo), /无法撤销/);
+  assert.equal(store.getDay('2026-12-12').items[0].title, '外部编辑');
+});
+
+test('a later schedule edit cannot invent a move on a date shared by both ranges', (t) => {
+  const { store } = fixture(t);
+  const id = task(store, '重合排期', '2026-12-09', 4);
+  store.mutate({ type: 'reschedule', id, day: '2026-12-09', target: '2026-12-11' });
+  store.mutate({ type: 'update', id, dayFrom: '2026-12-13', duration: 2 });
+  assert.equal(store.getDay('2026-12-09').items[0].movedTo, '2026-12-11');
+  assert.deepEqual(rows(store, '2026-12-11'), []);
+  assert.deepEqual(rows(store, '2026-12-12'), []);
+  assert.deepEqual(rows(store, '2026-12-13'), [[id, 'pending']]);
+});
+
+test('month grid can project a single snapshot with the same script and statuses as the store', (t) => {
+  const { store } = fixture(t);
+  const id = task(store, '排期', '2026-12-07', 3);
+  store.mutate({ type: 'reschedule', id, day: '2026-12-08', target: '2026-12-10' });
+  store.mutate({ type: 'complete', id, day: '2026-12-11' });
+  const snapshot = store.getDay('2026-12-01').tasks[0];
+  const context = {};
+  const source = fs.readFileSync(require.resolve('../../src/renderer/schedule.js'), 'utf8');
+  require('node:vm').runInNewContext(source, context);
+  const { scheduledStatus, movedTo } = context.DayleafSchedule;
+  for (const day of ['2026-12-07', '2026-12-10', '2026-12-11', '2026-12-12']) {
+    const item = store.getDay(day).items[0];
+    assert.equal(scheduledStatus(snapshot, day), item?.status ?? null);
+    assert.equal(movedTo(snapshot, day), item?.movedTo ?? null);
+  }
+});

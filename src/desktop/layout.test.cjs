@@ -8,7 +8,7 @@ test('anchors both windows within the primary display work area', () => {
   const workArea = { x: -900, y: 40, width: 900, height: 800 };
   const { launcher, panel } = getWindowBounds(workArea);
   assert.deepEqual(launcher, { x: -82, y: 58, width: 64, height: 64 });
-  assert.deepEqual(panel, { x: -432, y: 132, width: 414, height: 600 });
+  assert.deepEqual(panel, { x: -458, y: 128, width: 440, height: 680 });
 });
 
 test('shrinks both dimensions of the panel on a small display', () => {
@@ -52,4 +52,34 @@ test('tiny work areas still allow the entire panel to fit', () => {
   assert.equal(minimum.width, panel.width);
   assert.equal(minimum.height, panel.height);
   assert.deepEqual(fitBounds(area, panel, minimum), panel);
+});
+
+test('centers the month at 85% with a practical default size on laptops', () => {
+  const laptop = getWindowBounds({ x: 0, y: 30, width: 1352, height: 786 });
+  assert.deepEqual(laptop.panel, { x: 894, y: 118, width: 440, height: 680 });
+  const { month, monthMinimum } = getWindowBounds({ x: 0, y: 33, width: 1512, height: 874 });
+  assert.deepEqual(month, { x: 113, y: 98, width: 1285, height: 743 });
+  assert.deepEqual(monthMinimum, { width: 960, height: 600 });
+  assert.deepEqual(getWindowBounds({ x: 0, y: 0, width: 1200, height: 720 }).month,
+    { x: 50, y: 20, width: 1100, height: 680 });
+});
+
+test('month opens on the weekly display, remembers its own geometry and fits small screens', () => {
+  const primary = { workArea: { x: 0, y: 0, width: 850, height: 540 } };
+  const second = { workArea: { x: -1440, y: 20, width: 1440, height: 900 } };
+  const screen = {
+    getPrimaryDisplay: () => primary,
+    getDisplayMatching: rect => rect.x < 0 ? second : primary,
+  };
+  const weekly = { x: -560, y: 150, width: 437, height: 612 };
+  const saved = { x: -1320, y: 80, width: 1160, height: 725 };
+  assert.deepEqual(restoreWindow(screen, 'month', null, weekly).bounds, getWindowBounds(second.workArea).month);
+  assert.deepEqual(restoreWindow(screen, 'month', saved, weekly).bounds, saved);
+  assert.deepEqual(restoreWindow(screen, 'panel', weekly).bounds, weekly);
+  assert.deepEqual(restoreWindow(screen, 'month', { ...saved, x: 60 }, weekly).bounds,
+    { x: -1300, y: 107, width: 1160, height: 725 });
+  assert.deepEqual(restoreWindow(screen, 'month', saved, { ...weekly, x: 0 }), {
+    bounds: primary.workArea,
+    minimum: { width: 850, height: 540 },
+  });
 });

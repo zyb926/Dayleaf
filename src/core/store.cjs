@@ -1,23 +1,19 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
+const { dayNumber, scheduledStatus, movedTo } = require('../renderer/schedule.js');
 
 const FILE_VERSION = 1;
 const MAX_DEPTH = 3;
 const DAY_MS = 24 * 60 * 60 * 1000;
-const LAST_SUPPORTED_DAY = Date.parse('9999-12-31T00:00:00Z') / DAY_MS;
+const FIRST_SUPPORTED_DAY = dayNumber('0001-01-01');
+const LAST_SUPPORTED_DAY = dayNumber('9999-12-31');
 
-function dayNumber(day) {
-  if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day) || day.startsWith('0000')) {
-    throw new Error('请选择有效的日期。');
+function dateFromNumber(ordinal) {
+  if (ordinal < FIRST_SUPPORTED_DAY || ordinal > LAST_SUPPORTED_DAY) {
+    throw new Error('改期后的日期超出支持范围。');
   }
-
-  // UTC is used only to count civil days. The actual current day is local.
-  const date = new Date(`${day}T00:00:00Z`);
-  if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== day) {
-    throw new Error('请选择有效的日期。');
-  }
-  return date.getTime() / DAY_MS;
+  return new Date(ordinal * DAY_MS).toISOString().slice(0, 10);
 }
 
 function localDay(now = new Date()) {
@@ -77,19 +73,6 @@ function describeEntry({ id, title, kind, parentId }) {
 
 function taskIsOpen({ completedOn, pausedOn }) {
   return completedOn === null && pausedOn === null;
-}
-
-function scheduledStatus(task, day, ordinal) {
-  if (task.completedOn === day) return 'completed';
-  if (Object.hasOwn(task.moves, day)) return 'moved';
-  if (task.completedOn !== null && day > task.completedOn) return null;
-  if (task.pausedOn !== null && day >= task.pausedOn) return null;
-  if (task.pauses.some(({ from, until }) => from <= day && day < until)) return null;
-
-  const start = dayNumber(task.dayFrom);
-  if (start <= ordinal && ordinal < start + task.duration) return 'pending';
-  if (task.resumedDays.includes(day) || Object.values(task.moves).includes(day)) return 'pending';
-  return null;
 }
 
 const SCHEDULE_FIELDS = ['dayFrom', 'duration', 'dueAt', 'showRemaining', 'remindBefore'];
@@ -168,6 +151,54 @@ function createEntry(entries, action) {
 function requirePending(task, day, ordinal) {
   if (!taskIsOpen(task) || scheduledStatus(task, day, ordinal) !== 'pending') {
     throw new Error('该日期没有可操作的待办。');
+  }
+}
+
+function moveSchedule(task, target, shiftDeadline) {
+  const { dayFrom, duration, dueAt, moves, resumedDays, pauses } = task;
+  const next = { dayFrom: target };
+  if (dueAt != null) {
+    const start = dayNumber(target);
+    if (shiftDeadline) {
+      // Keep local wall time, including across DST. applySchedule rejects gaps.
+      next.dueAt = dateFromNumber(start + duration - 1) + dueAt.slice(10);
+    } else {
+      next.duration = dayNumber(dueAt.slice(0, 10)) - start + 1;
+      if (next.duration < 1) throw new Error('改期后开始日期晚于截止日期，请同步调整截止时间。');
+    }
+  }
+  applySchedule(task, next);
+
+  // Keep prior v1 exceptions with their original range. Reusing them on the
+  // new range could hide a day moved back, or leave an extra pending date.
+  const targetEnd = dateFromNumber(dayNumber(target) + task.duration - 1);
+  task.reschedules ??= [];
+  task.reschedules.push({ dayFrom, duration, moves, resumedDays, pauses, target, targetEnd });
+  task.moves = {};
+  task.resumedDays = [];
+  task.pauses = [];
+}
+
+function reschedule(task, action, descendants, today) {
+  const { day, target, shiftDeadline = false, includeChildren = false } = action;
+  if (typeof shiftDeadline !== 'boolean' || typeof includeChildren !== 'boolean') {
+    throw new Error('请选择有效的改期选项。');
+  }
+  const ordinal = dayNumber(day);
+  requirePending(task, day, ordinal);
+  const start = dayNumber(task.dayFrom);
+  const delta = dayNumber(target) - start;
+  // A legacy move/resume outside the range can still be moved back to its original start.
+  if (!delta && start <= ordinal && ordinal < start + task.duration
+      && scheduledStatus(task, target, start) === 'pending') {
+    throw new Error('请选择其他开始日期。');
+  }
+  moveSchedule(task, target, shiftDeadline);
+  if (includeChildren && delta) {
+    for (const child of descendants.get(task.id) ?? []) {
+      if (!taskIsOpen(child) || automaticCompletion(child, descendants, today)) continue;
+      moveSchedule(child, dateFromNumber(dayNumber(child.dayFrom) + delta), shiftDeadline);
+    }
   }
 }
 
@@ -337,6 +368,12 @@ function countPending({ items, parents }) {
 
 function createStore(filePath) {
   const dataPath = path.resolve(filePath);
+  let lastReschedule = null;
+
+  function persist(state, undo = null) {
+    writeState(dataPath, state);
+    lastReschedule = undo;
+  }
 
   function getDay(day) {
     const ordinal = dayNumber(day);
@@ -355,15 +392,15 @@ function createStore(filePath) {
         task.autoCompleted = true;
       }
       tasks.push(task);
-      const { pausedOn, moves } = task;
+      const { pausedOn } = task;
       const row = { ...describeEntry(entry), ...scheduleFields(entry) };
       const status = scheduledStatus(task, day, ordinal);
 
       if (status) {
         const actionable = status === 'pending' && taskIsOpen(task);
-        const item = { ...row, status, actionable, canMove: actionable && day < today };
+        const item = { ...row, status, actionable, canMove: actionable };
         if (status === 'completed' && task.autoCompleted) item.autoCompleted = true;
-        if (status === 'moved') item.movedTo = moves[day];
+        if (status === 'moved') item.movedTo = movedTo(task, day, ordinal);
         items.push(item);
       }
 
@@ -379,16 +416,25 @@ function createStore(filePath) {
     if (!action || typeof action !== 'object') throw new Error('无法识别该操作。');
     const state = readState(dataPath);
 
+    if (action.type === 'undoReschedule') {
+      // Also guard against a write through a different store instance.
+      if (!lastReschedule || lastReschedule.id !== action.id || JSON.stringify(state) !== lastReschedule.after) {
+        throw new Error('此次改期已无法撤销。');
+      }
+      persist(JSON.parse(lastReschedule.before));
+      return action.id;
+    }
+
     if (action.type === 'create') {
       const entry = createEntry(state.entries, action);
       state.entries.push(entry);
-      writeState(dataPath, state);
+      persist(state);
       return entry.id;
     }
 
     if (action.type === 'update') {
       const id = updateEntry(state.entries, action);
-      writeState(dataPath, state);
+      persist(state);
       return id;
     }
 
@@ -396,17 +442,24 @@ function createStore(filePath) {
       state.entries = action.type === 'ungroup'
         ? ungroup(state.entries, action.id)
         : deleteEntry(state.entries, action.id);
-      writeState(dataPath, state);
+      persist(state);
       return action.id;
     }
 
     const task = state.entries.find(({ id, kind }) => kind === 'task' && id === action.id);
     if (!task) throw new Error('找不到所选任务。');
     const today = localDay();
-    if (automaticCompletion(task, taskDescendants(state.entries), today)) {
+    const descendants = taskDescendants(state.entries);
+    if (automaticCompletion(task, descendants, today)) {
       throw new Error('该任务已自动完成，请先撤销子任务的完成记录。');
     }
-    if (updateTask(task, action, today)) writeState(dataPath, state);
+    if (action.type === 'reschedule') {
+      const before = JSON.stringify(state);
+      reschedule(task, action, descendants, today);
+      persist(state, { id: task.id, before, after: JSON.stringify(state) });
+    } else if (updateTask(task, action, today)) {
+      persist(state);
+    }
     return task.id;
   }
 

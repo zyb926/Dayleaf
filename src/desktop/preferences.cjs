@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { validRect } = require('./layout.cjs');
 
-const themes = ['snow', 'mint', 'warm', 'forest', 'auto'];
+const themes = ['snow', 'mint', 'warm', 'forest', 'auto', 'ocean', 'lilac', 'sakura', 'graphite'];
 
 function dataDirectory(appData, packaged, override) {
   // Keep the old profile, including Chromium storage for dayperch://panel.
@@ -22,6 +22,7 @@ function loadPreferences(file) {
     pinned: saved?.pinned === true,
     theme: themes.includes(saved?.theme) ? saved.theme : 'snow',
     panel: validRect(saved?.panel) ? saved.panel : null,
+    month: validRect(saved?.month) ? saved.month : null,
     launcher: validRect(saved?.launcher) ? saved.launcher : null,
     sent: saved?.sent && typeof saved.sent === 'object' && !Array.isArray(saved.sent) ? saved.sent : {},
   };

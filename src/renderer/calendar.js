@@ -47,6 +47,10 @@ function moveCalendar(day, focus = false) {
     selectedDay = day;
     showDueDate();
   }
+  if (calendarMode === "move") {
+    selectedDay = day;
+    updateMovePreview(day);
+  }
   state.calendarDay = day;
   controls.jumpDate.value = day;
   renderCalendar({ focus });
@@ -55,11 +59,12 @@ function moveCalendar(day, focus = false) {
 function openCalendar(mode = "jump") {
   calendarMode = mode;
   const due = mode === "due";
-  byId("calendar-title").textContent = { jump: "选择日期", start: "开始日期", due: "截止时间" }[mode];
-  byId("date-jump").hidden = due;
+  byId("calendar-title").textContent = { jump: "选择日期", move: "移至指定日期", start: "开始日期", due: "截止时间" }[mode];
+  byId("date-jump").hidden = due || mode === "move";
+  byId("move-shortcuts").hidden = byId("move-options").hidden = mode !== "move";
   byId("deadline-form").hidden = !due;
-  controls.datePicker.classList.toggle("with-time", due);
-  selectedDay = mode === "jump" ? state.day : mode === "start" ? scheduleStart : dayOffset(draft.dayFrom, draft.duration - 1);
+  controls.datePicker.classList.toggle("with-time", due || mode === "move");
+  selectedDay = mode === "move" ? movePlan.target : mode === "jump" ? state.day : mode === "start" ? scheduleStart : dayOffset(draft.dayFrom, draft.duration - 1);
   controls.jumpDate.setCustomValidity("");
   if (due) {
     const time = draft.dueAt?.slice(11) || "23:59";
@@ -83,6 +88,7 @@ function showDueDate() {
 
 function pickDate(day) {
   if (!validDay(day)) return;
+  if (calendarMode === "move") return moveCalendar(day, true);
   if (calendarMode === "due") {
     moveCalendar(day, true);
     byId("due-error").hidden = true;
@@ -158,7 +164,7 @@ byId("deadline-form").onsubmit = e => {
   closeDeadline();
 };
 
-controls.calendarButton.onclick = controls.dateHeading.onclick = () => openCalendar();
+controls.dateHeading.onclick = () => openCalendar();
 byId("cal-today").onclick = () => pickDate(localDay());
 controls.previousMonth.addEventListener("click", () => moveCalendar(monthOffset(state.calendarDay, -1)));
 controls.nextMonth.addEventListener("click", () => moveCalendar(monthOffset(state.calendarDay, 1)));
